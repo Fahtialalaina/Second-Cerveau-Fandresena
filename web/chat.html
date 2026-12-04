@@ -44,10 +44,11 @@
     <button id="send" type="submit">Envoyer</button>
   </form>
 </div>
+<script src="config.js"></script>
 <script>
-  // À configurer : l'URL de l'Edge Function (ou du webhook n8n) et la clé anon Supabase (publique).
-  const ENDPOINT = "https://VOTRE-PROJET.supabase.co/functions/v1/ask";
-  const ANON_KEY = "VOTRE_SUPABASE_ANON_KEY";
+  // Configuration dans config.js : l'URL de l'agent et la clé anon Supabase (publique, les tables restent fermées par RLS).
+  // Servie par la stack Docker, config.js est généré par Caddy ; sur GitHub Pages, c'est le fichier web/config.js.
+  const { endpoint: ENDPOINT, anonKey: ANON_KEY } = window.SECOND_CERVEAU;
 
   const log = document.getElementById("log");
   const form = document.getElementById("form");
