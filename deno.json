@@ -1,5 +1,11 @@
 {
-  "fmt": { "lineWidth": 120, "exclude": ["web/", "README.md", "knowledge/", ".github/"] },
+  "tasks": {
+    "setup": "deno run --allow-read=. --allow-write=.env scripts/setup.ts",
+    "ingest": "deno run --env-file=.env --allow-read=knowledge --allow-env --allow-net scripts/ingest.ts",
+    "check": "deno check supabase/functions/ask/index.ts supabase/functions/ingest/index.ts docker/functions-main/index.ts scripts/ingest.ts scripts/setup.ts",
+    "test": "deno test --allow-read supabase/functions scripts"
+  },
+  "fmt": { "lineWidth": 120, "exclude": ["web/", "README.md", "knowledge/", ".github/", "docs/"] },
   "lint": {
     "exclude": ["web/"],
     "rules": { "exclude": ["no-import-prefix"] }
