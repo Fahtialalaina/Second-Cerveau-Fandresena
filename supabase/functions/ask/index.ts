@@ -90,7 +90,7 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: Contex
     const { data, error } = await supabase.rpc("match_documents", {
       query_embedding: await embed(query),
       match_count: 5,
-      min_similarity: 0.75,
+      min_similarity: 0.83, // gte-small : hors sujet autour de 0.80, pertinent au-dessus de 0.84 (mesuré)
     });
     if (error) throw new Error(error.message);
     if (!data?.length) return "Aucun passage pertinent trouvé.";

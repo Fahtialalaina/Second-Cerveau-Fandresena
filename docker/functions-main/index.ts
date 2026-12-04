@@ -12,6 +12,8 @@ declare const EdgeRuntime: {
       memoryLimitMb: number;
       workerTimeoutMs: number;
       noModuleCache: boolean;
+      cpuTimeSoftLimitMs: number;
+      cpuTimeHardLimitMs: number;
       envVars: string[][];
       forceCreate: boolean;
     }): Promise<{ fetch(req: Request): Promise<Response> }>;
@@ -69,6 +71,9 @@ Deno.serve(async (req) => {
       memoryLimitMb: 256,
       workerTimeoutMs: 5 * 60_000,
       noModuleCache: false,
+      // gte-small calcule les embeddings sur le CPU : l'ingestion de toute la base demande quelques secondes.
+      cpuTimeSoftLimitMs: 20_000,
+      cpuTimeHardLimitMs: 30_000,
       envVars: FUNCTION_ENV.flatMap((k) => {
         const v = Deno.env.get(k);
         return v ? [[k, v]] : [];
