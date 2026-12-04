@@ -35,6 +35,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+      # Première initialisation : plusieurs minutes sur un petit serveur.
+      start_period: 300s
     command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "log_min_messages=fatal"]
 
   # Applique supabase/migrations/*.sql puis s'arrête.
