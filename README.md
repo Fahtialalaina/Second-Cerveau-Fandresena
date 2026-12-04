@@ -65,9 +65,15 @@ Pour mettre à jour la mémoire : modifier un fichier de `knowledge/`, puis rela
 
 ## Mise en ligne
 
-La même stack tourne sur un VPS : `SITE_ADDRESS` reçoit le nom de domaine et Caddy obtient le certificat HTTPS tout seul. `ALLOWED_ORIGINS` liste les sites autorisés à appeler l'agent depuis un navigateur (la page GitHub Pages et fandresena.com). La page publiée lit l'adresse de l'agent et la clé anon dans `web/config.js`.
+La même stack tourne sur un VPS, déployée avec Dokploy : `docker-compose.prod.yml` retire le port publié et place la passerelle derrière le Traefik de Dokploy, qui gère le HTTPS sur `API_DOMAIN` (ici https://api.fandresena.com). Les secrets de production sont générés par `deno task setup` puis collés dans les variables d'environnement du service.
 
-Dans n8n : importer `n8n/second-cerveau.workflow.json`, remplacer `VOTRE_DOMAINE`, créer une credential Header Auth (`Authorization: Bearer <clé anon>`) et associer une credential SMTP au nœud email.
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```
+
+`ALLOWED_ORIGINS` liste les sites autorisés à appeler l'agent depuis un navigateur (la page GitHub Pages et fandresena.com). La page publiée lit l'adresse de l'agent et la clé anon dans `web/config.js`. La page de chat est aussi servie directement par la passerelle sur https://api.fandresena.com.
+
+Dans n8n : importer `n8n/second-cerveau.workflow.json`, créer une credential Header Auth (`Authorization: Bearer <clé anon>`) et associer une credential SMTP au nœud email. Le webhook de production reçoit `{ "session_id", "message" }` en POST et renvoie la réponse de l'agent.
 
 ## Résultats des tests
 

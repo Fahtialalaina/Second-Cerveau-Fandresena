@@ -19,7 +19,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "https://VOTRE_DOMAINE/functions/v1/ask",
+        "url": "https://api.fandresena.com/functions/v1/ask",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -35,7 +35,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [260, 0],
-      "notes": "Remplacer VOTRE_DOMAINE. Credential Header Auth à créer : nom Authorization, valeur Bearer <SUPABASE_ANON_KEY>. Les erreurs 400 et 429 de l'agent sont renvoyées telles quelles au visiteur."
+      "notes": "Remplacer api.fandresena.com par votre domaine si besoin. Credential Header Auth à créer : nom Authorization, valeur Bearer <SUPABASE_ANON_KEY>. Les erreurs 400 et 429 de l'agent sont renvoyées telles quelles au visiteur."
     },
     {
       "parameters": {
