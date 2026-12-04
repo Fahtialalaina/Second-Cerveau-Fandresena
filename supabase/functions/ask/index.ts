@@ -198,7 +198,8 @@ Deno.serve(async (req) => {
       .from("messages")
       .select("role, content")
       .eq("session_id", sessionId)
-      .order("created_at", { ascending: false })
+      // Tri par id et non par date : la question et la réponse sont insérées ensemble et ont la même date.
+      .order("id", { ascending: false })
       .limit(HISTORY_SIZE);
     if (historyError) throw new Error(historyError.message);
 
