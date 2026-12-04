@@ -1,8 +1,6 @@
-// Ingestion : découpe knowledge/*.md par section "##", calcule les embeddings, remplace le contenu en base.
-// Usage : deno run --allow-read --allow-env --allow-net scripts/ingest.ts
-
-import { createClient } from "npm:@supabase/supabase-js@2";
-import { embed } from "../supabase/functions/_shared/embed.ts";
+// Ingestion : découpe knowledge/*.md par section "##" et envoie les sections à l'Edge Function "ingest",
+// qui calcule les embeddings (gte-small) et remplace le contenu de la table documents.
+// Usage : deno task ingest   (lit SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans .env)
 
 const env = (name: string) => {
   const value = Deno.env.get(name);
@@ -12,7 +10,7 @@ const env = (name: string) => {
 
 const KNOWLEDGE_DIR = new URL("../knowledge/", import.meta.url);
 
-type Chunk = { source: string; title: string; content: string };
+export type Chunk = { source: string; title: string; content: string };
 
 export function splitSections(source: string, markdown: string): Chunk[] {
   const chunks: Chunk[] = [];
@@ -36,25 +34,24 @@ export function splitSections(source: string, markdown: string): Chunk[] {
 }
 
 if (import.meta.main) {
-  const supabase = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"));
-  const OPENAI_API_KEY = env("OPENAI_API_KEY");
+  const url = Deno.env.get("SUPABASE_URL") || "http://localhost:8000";
+  const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
   const chunks: Chunk[] = [];
   for await (const entry of Deno.readDir(KNOWLEDGE_DIR)) {
     if (!entry.isFile || !entry.name.endsWith(".md")) continue;
     const text = await Deno.readTextFile(new URL(entry.name, KNOWLEDGE_DIR));
     chunks.push(...splitSections(entry.name, text));
   }
-  console.log(`${chunks.length} sections trouvées.`);
+  chunks.sort((a, b) => a.source.localeCompare(b.source));
+  console.log(`${chunks.length} sections trouvées, envoi à ${url}/functions/v1/ingest`);
 
-  const vectors = await embed(chunks.map((c) => c.content), OPENAI_API_KEY);
-
-  // On remplace tout : la base reflète exactement les fichiers markdown.
-  const { error: deleteError } = await supabase.from("documents").delete().gte("id", 0);
-  if (deleteError) throw new Error(deleteError.message);
-
-  const rows = chunks.map((c, i) => ({ ...c, embedding: vectors[i] }));
-  const { error } = await supabase.from("documents").insert(rows);
-  if (error) throw new Error(error.message);
-
-  console.log(`${rows.length} sections indexées dans Supabase.`);
+  // Les embeddings gte-small se calculent dans l'Edge Function "ingest" (runtime Supabase).
+  const res = await fetch(`${url}/functions/v1/ingest`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
+    body: JSON.stringify({ chunks }),
+  });
+  const body = await res.text();
+  if (!res.ok) throw new Error(`Ingestion échouée (${res.status}) : ${body}`);
+  console.log(`${JSON.parse(body).indexed} sections indexées dans Supabase.`);
 }

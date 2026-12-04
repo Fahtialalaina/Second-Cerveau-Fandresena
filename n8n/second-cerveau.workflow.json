@@ -11,30 +11,31 @@
       "id": "a1f0c6c2-0001-4c1e-9a10-000000000001",
       "name": "Question du visiteur",
       "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
+      "typeVersion": 2.1,
       "position": [0, 0],
-      "webhookId": "second-cerveau"
+      "webhookId": "second-cerveau",
+      "notes": "Reçoit { session_id, message } en POST."
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "https://VOTRE-PROJET.supabase.co/functions/v1/ask",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            { "name": "Authorization", "value": "Bearer VOTRE_SUPABASE_ANON_KEY" }
-          ]
-        },
+        "url": "https://api.fandresena.com/functions/v1/ask",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ session_id: $json.body.session_id, message: $json.body.message }) }}",
-        "options": { "timeout": 60000 }
+        "options": {
+          "timeout": 60000,
+          "response": { "response": { "neverError": true } }
+        }
       },
       "id": "a1f0c6c2-0002-4c1e-9a10-000000000002",
       "name": "Agent second cerveau",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [260, 0]
+      "position": [260, 0],
+      "notes": "Remplacer api.fandresena.com par votre domaine si besoin. Credential Header Auth à créer : nom Authorization, valeur Bearer <SUPABASE_ANON_KEY>. Les erreurs 400 et 429 de l'agent sont renvoyées telles quelles au visiteur."
     },
     {
       "parameters": {
@@ -44,17 +45,17 @@
       "id": "a1f0c6c2-0003-4c1e-9a10-000000000003",
       "name": "Répondre au visiteur",
       "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
+      "typeVersion": 1.4,
       "position": [520, -100]
     },
     {
       "parameters": {
         "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
           "conditions": [
             {
               "id": "c0ffee00-0004-4c1e-9a10-000000000004",
-              "leftValue": "={{ ($json.tools_used || []).includes('save_lead') }}",
+              "leftValue": "={{ Boolean($json.lead && $json.lead.email) }}",
               "rightValue": true,
               "operator": { "type": "boolean", "operation": "true", "singleValue": true }
             }
@@ -66,16 +67,28 @@
       "id": "a1f0c6c2-0005-4c1e-9a10-000000000005",
       "name": "Nouveau prospect ?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [520, 120]
+      "typeVersion": 2.2,
+      "position": [520, 120],
+      "notes": "L'agent renvoie lead = { name, email, need } quand il a enregistré un prospect, sinon null."
     },
     {
-      "parameters": {},
+      "parameters": {
+        "fromEmail": "Second cerveau <contact@fandresena.com>",
+        "toEmail": "contact@fandresena.com",
+        "subject": "=Nouveau prospect : {{ $json.lead.name }}",
+        "html": "=<h2>Nouveau prospect via le second cerveau</h2>\n<table cellpadding=\"6\" style=\"border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px\">\n<tr><td><b>Nom</b></td><td>{{ $json.lead.name }}</td></tr>\n<tr><td><b>Email</b></td><td>{{ $json.lead.email }}</td></tr>\n<tr><td><b>Besoin</b></td><td>{{ $json.lead.need }}</td></tr>\n<tr><td><b>Session</b></td><td>{{ $('Question du visiteur').item.json.body.session_id }}</td></tr>\n</table>",
+        "options": {
+          "appendAttribution": false,
+          "replyTo": "={{ $json.lead.email }}"
+        }
+      },
       "id": "a1f0c6c2-0006-4c1e-9a10-000000000006",
-      "name": "Me prévenir (email, WhatsApp ou Slack)",
-      "type": "n8n-nodes-base.noOp",
-      "typeVersion": 1,
-      "position": [780, 100]
+      "name": "Me prévenir par email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [780, 100],
+      "webhookId": "a1f0c6c2-0007-4c1e-9a10-000000000007",
+      "notes": "Credential SMTP à associer (adresse d'expédition autorisée par votre serveur SMTP)."
     }
   ],
   "connections": {
@@ -91,9 +104,9 @@
       ]
     },
     "Nouveau prospect ?": {
-      "main": [[{ "node": "Me prévenir (email, WhatsApp ou Slack)", "type": "main", "index": 0 }], []]
+      "main": [[{ "node": "Me prévenir par email", "type": "main", "index": 0 }], []]
     }
   },
-  "settings": { "executionOrder": "v1" },
+  "settings": { "executionOrder": "v1", "timezone": "Indian/Antananarivo" },
   "pinData": {}
 }

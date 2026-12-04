@@ -1,0 +1,177 @@
+# Second cerveau Fandresena : Supabase auto-hébergé + agent, en une commande.
+#
+#   deno task setup                       # crée .env et génère les secrets locaux
+#   docker compose up -d                  # Postgres + pgvector, PostgREST, Edge Functions, passerelle Caddy
+#   docker compose run --rm ingest        # indexe knowledge/*.md
+#   docker compose --profile studio up -d # optionnel : Supabase Studio sur http://localhost:3000
+#
+# Version allégée de la stack officielle (github.com/supabase/supabase/tree/master/docker) :
+# seuls les services utilisés par le projet sont gardés (pas d'Auth, Realtime ni Storage).
+
+name: second-cerveau
+
+x-db-env: &db-env
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?lancez deno task setup}
+
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    restart: unless-stopped
+    environment:
+      <<: *db-env
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_DB: postgres
+      PGPORT: 5432
+      POSTGRES_PORT: 5432
+      PGDATABASE: postgres
+      JWT_EXP: 3600
+    volumes:
+      - ./docker/db/99-roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ./docker/db/99-jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+      - db-data:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      # Première initialisation : plusieurs minutes sur un petit serveur.
+      start_period: 300s
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "log_min_messages=fatal"]
+
+  # Applique supabase/migrations/*.sql puis s'arrête.
+  migrate:
+    image: supabase/postgres:17.6.1.136
+    environment: *db-env
+    entrypoint: ["/bin/sh", "/migrate.sh"]
+    volumes:
+      - ./docker/migrate.sh:/migrate.sh:ro
+      - ./supabase/migrations:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  rest:
+    image: postgrest/postgrest:v14.18
+    restart: unless-stopped
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${JWT_SECRET:?lancez deno task setup}
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_ADMIN_SERVER_PORT: 3001
+      PGRST_ADMIN_SERVER_HOST: localhost
+    healthcheck:
+      test: ["CMD", "postgrest", "--ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  functions:
+    image: supabase/edge-runtime:v1.79.2
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      SUPABASE_URL: http://gateway:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:?lancez deno task setup}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    volumes:
+      - ./supabase/functions:/home/deno/functions:ro
+      - ./docker/functions-main:/home/deno/main:ro
+      - deno-cache:/root/.cache
+    command: ["start", "--main-service", "/home/deno/main", "--port", "9000"]
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 1 bash -c '</dev/tcp/127.0.0.1/9000'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      rest:
+        condition: service_healthy
+
+  # Passerelle : API (/rest/v1, /functions/v1) et page de chat (/).
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:8000}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+    ports:
+      - ${GATEWAY_BIND:-127.0.0.1:8000}:8000
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web:/srv/web:ro
+      - caddy-data:/data
+    depends_on:
+      functions:
+        condition: service_healthy
+
+  # Indexation de knowledge/ : docker compose run --rm ingest
+  ingest:
+    image: denoland/deno:2.6.10
+    profiles: [tools]
+    working_dir: /app
+    environment:
+      SUPABASE_URL: http://gateway:8000
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./knowledge:/app/knowledge:ro
+    command: ["run", "--allow-read", "--allow-env", "--allow-net", "scripts/ingest.ts"]
+    depends_on:
+      gateway:
+        condition: service_started
+
+  # Optionnel : interface Supabase Studio, accessible seulement depuis la machine (127.0.0.1:3000).
+  meta:
+    image: supabase/postgres-meta:v0.100.1
+    profiles: [studio]
+    restart: unless-stopped
+    environment:
+      PG_META_PORT: 8080
+      PG_META_DB_HOST: db
+      PG_META_DB_PORT: 5432
+      PG_META_DB_NAME: postgres
+      PG_META_DB_USER: postgres
+      PG_META_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  studio:
+    image: supabase/studio:2026.11.30-sha-2135b29
+    profiles: [studio]
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:3000:3000
+    environment:
+      HOSTNAME: "0.0.0.0"
+      STUDIO_PG_META_URL: http://meta:8080
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PG_META_CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
+      DEFAULT_ORGANIZATION_NAME: Fandresena
+      DEFAULT_PROJECT_NAME: Second cerveau
+      SUPABASE_URL: http://gateway:8000
+      SUPABASE_PUBLIC_URL: http://localhost:8000
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      - meta
+
+volumes:
+  db-data:
+  db-config:
+  deno-cache:
+  caddy-data:

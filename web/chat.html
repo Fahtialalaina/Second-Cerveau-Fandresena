@@ -44,10 +44,11 @@
     <button id="send" type="submit">Envoyer</button>
   </form>
 </div>
+<script src="config.js"></script>
 <script>
-  // À configurer : l'URL de l'Edge Function (ou du webhook n8n) et la clé anon Supabase (publique).
-  const ENDPOINT = "https://VOTRE-PROJET.supabase.co/functions/v1/ask";
-  const ANON_KEY = "VOTRE_SUPABASE_ANON_KEY";
+  // Configuration dans config.js : l'URL de l'agent et la clé anon Supabase (publique, les tables restent fermées par RLS).
+  // Servie par la stack Docker, config.js est généré par Caddy ; sur GitHub Pages, c'est le fichier web/config.js.
+  const { endpoint: ENDPOINT, anonKey: ANON_KEY } = window.SECOND_CERVEAU;
 
   const log = document.getElementById("log");
   const form = document.getElementById("form");
@@ -63,10 +64,18 @@
   }
   const sessionId = getSessionId();
 
+  // Rendu minimal et sûr des réponses : le HTML est échappé, puis seuls le gras et les listes sont mis en forme.
+  function render(text) {
+    const esc = text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    return esc
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/^\s*[-*] (.*)$/gm, "• $1");
+  }
+
   function add(text, who, tools) {
     const div = document.createElement("div");
     div.className = "msg " + who;
-    div.textContent = text;
+    if (who === "bot") div.innerHTML = render(text); else div.textContent = text;
     if (tools && tools.length) {
       const t = document.createElement("div");
       t.className = "tools";

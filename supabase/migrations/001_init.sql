@@ -8,7 +8,7 @@ create table if not exists documents (
   source text not null,              -- fichier d'origine, ex: projets.md
   title text not null,               -- titre de la section
   content text not null,
-  embedding vector(1536) not null,   -- OpenAI text-embedding-3-small
+  embedding vector(384) not null,    -- gte-small, calculé dans les Edge Functions
   created_at timestamptz not null default now(),
   unique (source, title, content)
 );
@@ -39,9 +39,9 @@ create table if not exists leads (
 
 -- Recherche sémantique : les morceaux les plus proches d'une question.
 create or replace function match_documents(
-  query_embedding vector(1536),
+  query_embedding vector(384),
   match_count int default 5,
-  min_similarity float default 0.3
+  min_similarity float default 0.75
 )
 returns table (id bigint, source text, title text, content text, similarity float)
 language sql stable

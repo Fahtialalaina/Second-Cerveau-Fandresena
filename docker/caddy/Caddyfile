@@ -1,0 +1,35 @@
+# Passerelle unique de la stack : API Supabase (/rest/v1, /functions/v1) et page de chat (/).
+# SITE_ADDRESS vaut :8000 en local (HTTP) ; sur un serveur, un nom de domaine active le HTTPS automatique.
+{$SITE_ADDRESS::8000} {
+	encode gzip
+
+	# API REST (PostgREST). Les tables sont fermées par RLS : la clé anon ne lit rien.
+	handle_path /rest/v1/* {
+		reverse_proxy rest:3000
+	}
+
+	# Edge Functions (agent "ask", ingestion "ingest").
+	handle_path /functions/v1/* {
+		reverse_proxy functions:9000
+	}
+
+	# Configuration de la page de chat servie par cette stack : même origine, clé anon locale.
+	handle /config.js {
+		header Content-Type "text/javascript; charset=utf-8"
+		header Cache-Control "no-store"
+		respond `window.SECOND_CERVEAU = { endpoint: "/functions/v1/ask", anonKey: "{$SUPABASE_ANON_KEY}" };`
+	}
+
+	# Page de chat statique.
+	handle {
+		root * /srv/web
+		try_files {path} /chat.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

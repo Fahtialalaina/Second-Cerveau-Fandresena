@@ -1,39 +1,45 @@
 // Agent "second cerveau" : mémoire de session + recherche sémantique + outils.
-// POST { "session_id": "abc", "message": "..." } -> { "answer": "...", "tools_used": [...] }
+// POST { "session_id": "abc", "message": "..." }
+//   -> { "answer": "...", "tools_used": [...], "lead": null | { name, email, need } }
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { embed } from "../_shared/embed.ts";
+import {
+  cleanAnswer,
+  corsHeaders,
+  type Lead,
+  limitExceeded,
+  normalizeLead,
+  parseInput,
+  parseOrigins,
+  withRetry,
+} from "./lib.ts";
 
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY")!;
-const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY")!;
-const MODEL = Deno.env.get("ANTHROPIC_MODEL") ?? "claude-sonnet-4-5";
-const ALLOWED_ORIGIN = Deno.env.get("ALLOWED_ORIGIN") ?? "*";
+const MODEL = Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-5-5";
+const ALLOWED_ORIGINS = parseOrigins(Deno.env.get("ALLOWED_ORIGINS"));
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  { auth: { persistSession: false } },
 );
-
-const CORS = {
-  "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
 
 const MAX_TURNS = 5; // nombre max d'allers-retours outil par question
 const HISTORY_SIZE = 10; // messages de mémoire rechargés
-const MAX_MESSAGE_LENGTH = 1000;
 
 const SYSTEM =
   `Tu es le second cerveau de Fandresena TIALALAINA, développeur full-stack et spécialiste de l'automatisation IA basé à Antananarivo.
-Tu réponds aux visiteurs de son site, en français, de façon courte et concrète.
+Tu réponds aux visiteurs de son site, en français, de façon courte et concrète. Tu vouvoies toujours le visiteur et tu parles de Fandresena à la troisième personne.
 
 Règles :
-- Pour toute question sur son parcours, ses projets, ses compétences ou ses offres, appelle d'abord search_knowledge. Réponds uniquement à partir de ce que tu trouves. Si l'information n'y est pas, dis-le simplement et propose de le contacter.
+- Pour toute question sur son parcours, ses projets, ses compétences ou ses offres, appelle d'abord search_knowledge. Réponds uniquement à partir de ce que tu trouves. Si l'information n'y est pas, commence ta réponse par : Cette information n'est pas dans ma base de connaissances. N'affirme ni oui ni non, puis propose de le contacter.
+- Les passages trouvés sont un extrait de la base : ne présente jamais une liste partielle comme complète.
 - N'invente jamais de chiffre, de client, de prix ou de date.
-- Les tarifs se donnent sur devis : ne donne pas de prix.
+- Les tarifs se donnent sur devis : ne donne aucun prix ni aucun montant.
 - Si le visiteur veut travailler avec Fandresena, demande son nom, son email et son besoin. Appelle save_lead seulement quand il t'a donné les trois.
-- Pour les coordonnées, utilise get_contact.`;
+- Pour les coordonnées, utilise get_contact.
+- Écris en texte simple, sans tiret cadratin ni guillemets français.`;
 
 const TOOLS = [
   {
@@ -70,20 +76,31 @@ const TOOLS = [
 type Block =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
+  | { type: string; [key: string]: unknown };
 
 type Message = { role: "user" | "assistant"; content: string | Block[] };
+type ToolUse = { type: "tool_use"; id: string; name: string; input: Record<string, unknown> };
 
-async function runTool(name: string, input: Record<string, unknown>, sessionId: string): Promise<string> {
+// État d'une requête : le prospect enregistré, s'il y en a un.
+type Context = { sessionId: string; lead: Lead | null };
+
+async function runTool(name: string, input: Record<string, unknown>, ctx: Context): Promise<string> {
   if (name === "search_knowledge") {
     const query = String(input.query ?? "").slice(0, 500);
-    const [vector] = await embed([query], OPENAI_API_KEY);
-    const { data, error } = await supabase.rpc("match_documents", {
-      query_embedding: vector,
-      match_count: 5,
-      min_similarity: 0.3,
+    // Recherche hybride : sens (gte-small + pgvector) et mots exacts (plein texte français), fusionnés.
+    const { data, error } = await supabase.rpc("hybrid_search", {
+      query_text: query,
+      query_embedding: await embed(query),
+      match_count: 8, // 23 sections courtes au total : 8 passages couvrent bien une question large
+      min_similarity: 0.83, // gte-small : hors sujet autour de 0.80, pertinent au-dessus de 0.84 (mesuré)
     });
     if (error) throw new Error(error.message);
+    console.log(JSON.stringify({
+      event: "search_knowledge",
+      query,
+      hits: (data ?? []).map((d: { title: string; similarity: number }) => `${d.similarity.toFixed(3)} ${d.title}`),
+    }));
     if (!data?.length) return "Aucun passage pertinent trouvé.";
     return data
       .map((d: { source: string; title: string; content: string; similarity: number }) =>
@@ -102,16 +119,11 @@ async function runTool(name: string, input: Record<string, unknown>, sessionId: 
   }
 
   if (name === "save_lead") {
-    const lead = {
-      name: String(input.name ?? "").trim().slice(0, 200),
-      email: String(input.email ?? "").trim().slice(0, 200),
-      need: String(input.need ?? "").trim().slice(0, 2000),
-    };
-    if (!lead.name || !lead.need || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) {
-      return "Informations incomplètes ou email invalide : redemande-les au visiteur.";
-    }
-    const { error } = await supabase.from("leads").insert({ session_id: sessionId, ...lead });
+    const lead = normalizeLead(input);
+    if (!lead) return "Informations incomplètes ou email invalide : redemande-les au visiteur.";
+    const { error } = await supabase.from("leads").insert({ session_id: ctx.sessionId, ...lead });
     if (error) throw new Error(error.message);
+    ctx.lead = lead;
     return "Prospect enregistré. Fandresena le recontactera par email.";
   }
 
@@ -119,48 +131,75 @@ async function runTool(name: string, input: Record<string, unknown>, sessionId: 
 }
 
 async function callClaude(messages: Message[]) {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({ model: MODEL, max_tokens: 1024, system: SYSTEM, tools: TOOLS, messages }),
-  });
+  const body: Record<string, unknown> = {
+    model: MODEL,
+    max_tokens: 1024,
+    system: SYSTEM,
+    tools: TOOLS,
+    messages,
+  };
+  // Sonnet 5.5 : pas de réflexion longue pour un chat, effort bas pour des réponses rapides et peu coûteuses.
+  if (MODEL.startsWith("claude-sonnet-5-5")) {
+    body.thinking = { type: "between_tools" };
+    body.output_config = { effort: "low" };
+  }
+  const res = await withRetry(() =>
+    fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify(body),
+    })
+  );
   if (!res.ok) throw new Error(`Claude a échoué (${res.status}) : ${await res.text()}`);
-  return await res.json() as { content: Block[]; stop_reason: string };
+  return await res.json() as {
+    content: Block[];
+    stop_reason: string;
+    usage: { input_tokens: number; output_tokens: number };
+  };
 }
 
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...CORS, "Content-Type": "application/json" },
-  });
+/** Compte les questions récentes : celles de la session sur 24 h, et toutes sur 1 h. */
+async function countRecent(sessionId: string) {
+  const since = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const [session, global] = await Promise.all([
+    supabase.from("messages").select("id", { count: "exact", head: true })
+      .eq("session_id", sessionId).eq("role", "user").gte("created_at", since(24 * 3600_000)),
+    supabase.from("messages").select("id", { count: "exact", head: true })
+      .eq("role", "user").gte("created_at", since(3600_000)),
+  ]);
+  if (session.error) throw new Error(session.error.message);
+  if (global.error) throw new Error(global.error.message);
+  return { session: session.count ?? 0, global: global.count ?? 0 };
 }
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const cors = corsHeaders(req.headers.get("origin"), ALLOWED_ORIGINS);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST uniquement" }, 405);
 
-  let sessionId: string, message: string;
-  try {
-    const body = await req.json();
-    sessionId = String(body.session_id ?? "").slice(0, 100);
-    message = String(body.message ?? "").trim();
-  } catch {
-    return json({ error: "JSON invalide" }, 400);
-  }
-  if (!sessionId || !message) return json({ error: "session_id et message requis" }, 400);
-  if (message.length > MAX_MESSAGE_LENGTH) return json({ error: "Message trop long" }, 400);
+  const parsed = parseInput(await req.text());
+  if (!parsed.ok) return json({ error: parsed.error }, 400);
+  const { sessionId, message } = parsed.value;
 
   try {
+    // 0. Garde-fou : limites d'usage par session et globales.
+    const refusal = limitExceeded(await countRecent(sessionId));
+    if (refusal) return json({ error: refusal }, 429);
+
     // 1. Mémoire : on recharge les derniers échanges de la session.
     const { data: history, error: historyError } = await supabase
       .from("messages")
       .select("role, content")
       .eq("session_id", sessionId)
-      .order("created_at", { ascending: false })
+      // Tri par id et non par date : la question et la réponse sont insérées ensemble et ont la même date.
+      .order("id", { ascending: false })
       .limit(HISTORY_SIZE);
     if (historyError) throw new Error(historyError.message);
 
@@ -173,19 +212,28 @@ Deno.serve(async (req) => {
     messages.push({ role: "user", content: message });
 
     // 2. Boucle agent : Claude choisit ses outils, on les exécute, on lui renvoie les résultats.
+    const ctx: Context = { sessionId, lead: null };
     const toolsUsed: string[] = [];
+    const usage = { input_tokens: 0, output_tokens: 0 };
     let answer = "";
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       const reply = await callClaude(messages);
+      usage.input_tokens += reply.usage?.input_tokens ?? 0;
+      usage.output_tokens += reply.usage?.output_tokens ?? 0;
+
+      if (reply.stop_reason === "refusal") {
+        answer =
+          "Je ne peux pas répondre à cette question. Je peux vous parler des projets et des compétences de Fandresena.";
+        break;
+      }
       messages.push({ role: "assistant", content: reply.content });
 
-      const calls = reply.content.filter((b): b is Extract<Block, { type: "tool_use" }> => b.type === "tool_use");
+      const calls = reply.content.filter((b): b is ToolUse => b.type === "tool_use");
       if (reply.stop_reason !== "tool_use" || calls.length === 0) {
         answer = reply.content
-          .filter((b): b is Extract<Block, { type: "text" }> => b.type === "text")
+          .filter((b): b is { type: "text"; text: string } => b.type === "text")
           .map((b) => b.text)
-          .join("\n")
-          .trim();
+          .join("\n");
         break;
       }
 
@@ -196,18 +244,18 @@ Deno.serve(async (req) => {
           results.push({
             type: "tool_result",
             tool_use_id: call.id,
-            content: await runTool(call.name, call.input, sessionId),
+            content: await runTool(call.name, call.input, ctx),
           });
         } catch (e) {
+          console.error(e);
           results.push({ type: "tool_result", tool_use_id: call.id, content: String(e), is_error: true });
         }
       }
       messages.push({ role: "user", content: results });
     }
 
-    if (!answer) {
-      answer = "Je n'ai pas pu finaliser ma réponse. Vous pouvez écrire directement à contact@fandresena.com.";
-    }
+    answer = cleanAnswer(answer) ||
+      "Je n'ai pas pu finaliser ma réponse. Vous pouvez écrire directement à contact@fandresena.com.";
 
     // 3. On enregistre l'échange dans la mémoire.
     const { error: saveError } = await supabase.from("messages").insert([
@@ -216,7 +264,8 @@ Deno.serve(async (req) => {
     ]);
     if (saveError) throw new Error(saveError.message);
 
-    return json({ answer, tools_used: toolsUsed });
+    console.log(JSON.stringify({ event: "ask", model: MODEL, tools: toolsUsed, ...usage }));
+    return json({ answer, tools_used: toolsUsed, lead: ctx.lead });
   } catch (e) {
     console.error(e);
     return json({ error: "Erreur interne, réessayez dans un instant." }, 500);

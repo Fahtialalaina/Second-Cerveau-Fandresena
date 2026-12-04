@@ -1,7 +1,13 @@
 {
   "version": "5",
   "specifiers": {
+    "jsr:@panva/jose@6": "6.2.19",
     "npm:@supabase/supabase-js@2": "2.120.0"
+  },
+  "jsr": {
+    "@panva/jose@6.2.19": {
+      "integrity": "9ff162d4bd54dce265aad7559e6c1bf5dfb17528449c756a47838c2a9d9779e8"
+    }
   },
   "npm": {
     "@supabase/auth-js@2.120.0": {
