@@ -1,0 +1,20 @@
+# Surcharge pour un serveur déjà équipé de Traefik (Dokploy) :
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Traefik termine le HTTPS (Let's Encrypt) pour API_DOMAIN et transmet à Caddy, qui n'expose aucun port.
+
+services:
+  gateway:
+    ports: !reset []
+    networks: [default, traefik]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-dokploy-network}
+      traefik.http.routers.second-cerveau.rule: Host(`${API_DOMAIN:?définir API_DOMAIN}`)
+      traefik.http.routers.second-cerveau.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.second-cerveau.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.services.second-cerveau.loadbalancer.server.port: "8000"
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-dokploy-network}
+    external: true
