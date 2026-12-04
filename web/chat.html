@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second cerveau Fandresena</title>
+<style>
+  :root { --accent:#8C0B80; --deep:#4F0248; --soft:#F5D3F2; --wash:#FBEAFA; --ink:#1A1A1A; --muted:#7A7A7A; --rule:#DCDCDC; --bg:#FFFFFF; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: Inter, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  .chat { max-width: 640px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 16px; }
+  header { padding: 8px 0 16px; border-bottom: 2px solid var(--accent); }
+  header h1 { font-size: 18px; color: var(--deep); }
+  header p { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  #log { flex: 1; padding: 16px 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+  .user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .bot { align-self: flex-start; background: var(--wash); border: 1px solid var(--soft); border-bottom-left-radius: 4px; }
+  .tools { font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .suggestions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 12px; }
+  .suggestions button { border: 1px solid var(--soft); background: #fff; color: var(--deep); border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  form { display: flex; gap: 8px; border-top: 1px solid var(--rule); padding-top: 12px; }
+  input { flex: 1; border: 1px solid var(--rule); border-radius: 10px; padding: 12px; font-size: 14px; }
+  input:focus { outline: 2px solid var(--soft); border-color: var(--accent); }
+  form button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 0 18px; font-weight: 600; cursor: pointer; }
+  form button:disabled { opacity: .5; cursor: wait; }
+</style>
+</head>
+<body>
+<div class="chat">
+  <header>
+    <h1>Le second cerveau de Fandresena</h1>
+    <p>Un agent IA qui répond à partir de mon parcours et de mes projets, avec mémoire de conversation.</p>
+  </header>
+  <div id="log"></div>
+  <div class="suggestions" id="suggestions">
+    <button>Quels agents IA as-tu mis en production ?</button>
+    <button>C'est quoi Autelixo ?</button>
+    <button>Tu travailles avec quels outils ?</button>
+    <button>Je voudrais travailler avec toi</button>
+  </div>
+  <form id="form">
+    <input id="input" maxlength="1000" placeholder="Posez votre question" autocomplete="off" aria-label="Votre question">
+    <button id="send" type="submit">Envoyer</button>
+  </form>
+</div>
+<script>
+  // À configurer : l'URL de l'Edge Function (ou du webhook n8n) et la clé anon Supabase (publique).
+  const ENDPOINT = "https://VOTRE-PROJET.supabase.co/functions/v1/ask";
+  const ANON_KEY = "VOTRE_SUPABASE_ANON_KEY";
+
+  const log = document.getElementById("log");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const send = document.getElementById("send");
+
+  function getSessionId() {
+    try {
+      let id = localStorage.getItem("sc_session");
+      if (!id) { id = crypto.randomUUID(); localStorage.setItem("sc_session", id); }
+      return id;
+    } catch { return crypto.randomUUID(); }
+  }
+  const sessionId = getSessionId();
+
+  function add(text, who, tools) {
+    const div = document.createElement("div");
+    div.className = "msg " + who;
+    div.textContent = text;
+    if (tools && tools.length) {
+      const t = document.createElement("div");
+      t.className = "tools";
+      t.textContent = "Outils utilisés : " + [...new Set(tools)].join(", ");
+      div.appendChild(t);
+    }
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  async function ask(message) {
+    add(message, "user");
+    send.disabled = true;
+    try {
+      const res = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + ANON_KEY, "apikey": ANON_KEY },
+        body: JSON.stringify({ session_id: sessionId, message }),
+      });
+      const data = await res.json();
+      add(data.answer || data.error || "Pas de réponse.", "bot", data.tools_used);
+    } catch {
+      add("Connexion impossible pour le moment. Écrivez à contact@fandresena.com.", "bot");
+    } finally {
+      send.disabled = false;
+      input.focus();
+    }
+  }
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const message = input.value.trim();
+    if (!message) return;
+    input.value = "";
+    ask(message);
+  });
+  document.querySelectorAll("#suggestions button").forEach((b) =>
+    b.addEventListener("click", () => ask(b.textContent))
+  );
+  add("Bonjour, je suis l'assistant de Fandresena. Posez-moi une question sur ses projets, ses compétences ou sa façon de travailler.", "bot");
+</script>
+</body>
+</html>

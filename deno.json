@@ -1,0 +1,7 @@
+{
+  "fmt": { "lineWidth": 120, "exclude": ["web/", "README.md", "knowledge/", ".github/"] },
+  "lint": {
+    "exclude": ["web/"],
+    "rules": { "exclude": ["no-import-prefix"] }
+  }
+}

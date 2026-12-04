@@ -1,0 +1,99 @@
+{
+  "name": "Second cerveau Fandresena",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "second-cerveau",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1f0c6c2-0001-4c1e-9a10-000000000001",
+      "name": "Question du visiteur",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "second-cerveau"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://VOTRE-PROJET.supabase.co/functions/v1/ask",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer VOTRE_SUPABASE_ANON_KEY" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session_id: $json.body.session_id, message: $json.body.message }) }}",
+        "options": { "timeout": 60000 }
+      },
+      "id": "a1f0c6c2-0002-4c1e-9a10-000000000002",
+      "name": "Agent second cerveau",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "a1f0c6c2-0003-4c1e-9a10-000000000003",
+      "name": "Répondre au visiteur",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [520, -100]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "c0ffee00-0004-4c1e-9a10-000000000004",
+              "leftValue": "={{ ($json.tools_used || []).includes('save_lead') }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1f0c6c2-0005-4c1e-9a10-000000000005",
+      "name": "Nouveau prospect ?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [520, 120]
+    },
+    {
+      "parameters": {},
+      "id": "a1f0c6c2-0006-4c1e-9a10-000000000006",
+      "name": "Me prévenir (email, WhatsApp ou Slack)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [780, 100]
+    }
+  ],
+  "connections": {
+    "Question du visiteur": {
+      "main": [[{ "node": "Agent second cerveau", "type": "main", "index": 0 }]]
+    },
+    "Agent second cerveau": {
+      "main": [
+        [
+          { "node": "Répondre au visiteur", "type": "main", "index": 0 },
+          { "node": "Nouveau prospect ?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Nouveau prospect ?": {
+      "main": [[{ "node": "Me prévenir (email, WhatsApp ou Slack)", "type": "main", "index": 0 }], []]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}
