@@ -18,8 +18,10 @@ jobs:
       - name: Lint
         run: deno lint
       - name: Types
-        run: deno check supabase/functions/ask/index.ts scripts/ingest.ts
+        run: deno task check
       - name: Tests
-        run: deno test --allow-read scripts/
+        run: deno task test
+      - name: Docker Compose valide
+        run: cp .env.example .env && deno task setup && docker compose config --quiet
       - name: Workflow n8n valide
         run: python3 -c "import json; json.load(open('n8n/second-cerveau.workflow.json'))"
