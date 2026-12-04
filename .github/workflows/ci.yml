@@ -9,7 +9,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Dépôt en SHA-256 : actions/checkout ne sait pas récupérer ces commits.
+      - name: Récupérer le code
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
