@@ -24,4 +24,6 @@ for file in /migrations/*.sql; do
   psql_q --single-transaction -f "$file" \
     -c "insert into supabase_migrations.schema_migrations (version) values ('$version')"
 done
+# PostgREST garde un cache du schéma : on lui demande de le recharger (nouvelles fonctions, colonnes).
+psql_q -c "notify pgrst, 'reload schema'"
 echo "Migrations à jour."

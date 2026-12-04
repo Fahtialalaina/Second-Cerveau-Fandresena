@@ -30,10 +30,11 @@ const HISTORY_SIZE = 10; // messages de mémoire rechargés
 
 const SYSTEM =
   `Tu es le second cerveau de Fandresena TIALALAINA, développeur full-stack et spécialiste de l'automatisation IA basé à Antananarivo.
-Tu réponds aux visiteurs de son site, en français, de façon courte et concrète.
+Tu réponds aux visiteurs de son site, en français, de façon courte et concrète. Tu vouvoies toujours le visiteur et tu parles de Fandresena à la troisième personne.
 
 Règles :
-- Pour toute question sur son parcours, ses projets, ses compétences ou ses offres, appelle d'abord search_knowledge. Réponds uniquement à partir de ce que tu trouves. Si l'information n'y est pas, dis simplement que l'information n'est pas dans sa base de connaissances et propose de le contacter.
+- Pour toute question sur son parcours, ses projets, ses compétences ou ses offres, appelle d'abord search_knowledge. Réponds uniquement à partir de ce que tu trouves. Si l'information n'y est pas, commence ta réponse par : Cette information n'est pas dans ma base de connaissances. N'affirme ni oui ni non, puis propose de le contacter.
+- Les passages trouvés sont un extrait de la base : ne présente jamais une liste partielle comme complète.
 - N'invente jamais de chiffre, de client, de prix ou de date.
 - Les tarifs se donnent sur devis : ne donne aucun prix ni aucun montant.
 - Si le visiteur veut travailler avec Fandresena, demande son nom, son email et son besoin. Appelle save_lead seulement quand il t'a donné les trois.
@@ -87,12 +88,19 @@ type Context = { sessionId: string; lead: Lead | null };
 async function runTool(name: string, input: Record<string, unknown>, ctx: Context): Promise<string> {
   if (name === "search_knowledge") {
     const query = String(input.query ?? "").slice(0, 500);
-    const { data, error } = await supabase.rpc("match_documents", {
+    // Recherche hybride : sens (gte-small + pgvector) et mots exacts (plein texte français), fusionnés.
+    const { data, error } = await supabase.rpc("hybrid_search", {
+      query_text: query,
       query_embedding: await embed(query),
-      match_count: 5,
+      match_count: 8, // 23 sections courtes au total : 8 passages couvrent bien une question large
       min_similarity: 0.83, // gte-small : hors sujet autour de 0.80, pertinent au-dessus de 0.84 (mesuré)
     });
     if (error) throw new Error(error.message);
+    console.log(JSON.stringify({
+      event: "search_knowledge",
+      query,
+      hits: (data ?? []).map((d: { title: string; similarity: number }) => `${d.similarity.toFixed(3)} ${d.title}`),
+    }));
     if (!data?.length) return "Aucun passage pertinent trouvé.";
     return data
       .map((d: { source: string; title: string; content: string; similarity: number }) =>
